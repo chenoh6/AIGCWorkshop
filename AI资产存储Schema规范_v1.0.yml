@@ -1,0 +1,855 @@
+# AI 资产存储 Schema 规范
+# 版本: 1.0
+# 用途: SaaS 项目中 AI Agent 自动执行文件存储、路径生成、分类归档与命名
+# 目标读者: AI Agent（机器解析，非人类参考）
+
+---
+schema:
+  name: ai_asset_storage
+  version: "1.0"
+  description: "AI 生图、提示词、参考图资产的自动化存储与检索规范"
+
+# ============================================================
+# 一、目录结构
+# ============================================================
+directory_tree:
+  root: "{project_root}/ai_assets"
+  structure:
+    - path: "characters/"
+      description: "角色类资产"
+      subdirs: []
+    - path: "scenes/"
+      description: "场景类资产"
+      subdirs: []
+    - path: "objects/"
+      description: "物件类资产"
+      subdirs: []
+    - path: "concepts/"
+      description: "概念设计、情绪板、未定稿"
+      subdirs: []
+    - path: "materials/"
+      description: "材质纹理"
+      subdirs: []
+    - path: "references/"
+      description: "参考图"
+      subdirs:
+        - path: "references/style/"
+          description: "风格参考"
+        - path: "references/composition/"
+          description: "构图参考"
+        - path: "references/lighting/"
+          description: "光影参考"
+        - path: "references/color/"
+          description: "配色参考"
+        - path: "references/character/"
+          description: "角色参考"
+        - path: "references/scene/"
+          description: "场景参考"
+    - path: "_system/"
+      description: "系统配置（关键词库、模板、索引）"
+      subdirs: []
+  system_files:
+    - path: "_system/keyword_library.yml"
+      description: "全局关键词库"
+    - path: "_system/prompt_templates.yml"
+      description: "分类 Prompt 空白模板"
+    - path: "_system/index.json"
+      description: "全量资产索引"
+  creation_rule: "AI Agent 在项目初始化时按 tree 创建全部目录，不存在则 mkdir -p"
+
+# ============================================================
+# 二、资产实体定义
+# ============================================================
+entities:
+
+  # --- 主资产（图片+元数据绑定） ---
+  image_asset:
+    description: "AI 生成图片及其完整元数据，物理上拆为 .png + .yml 两个文件"
+    files:
+      - extension: ".png"
+        description: "图片文件"
+        required: true
+      - extension: ".yml"
+        description: "YAML 元数据文件（机器主读源）"
+        required: true
+    binding_rule: "两个文件除扩展名外路径与文件名完全一致"
+
+  # --- 参考图资产 ---
+  reference_asset:
+    description: "非 AI 生成的参考素材"
+    files:
+      - extension: ".png"
+        description: "参考图原文件"
+        required: true
+      - extension: ".yml"
+        description: "参考图元数据（含来源、提取元素、适用范围）"
+        required: true
+    binding_rule: "同 image_asset"
+
+# ============================================================
+# 三、文件命名规则
+# ============================================================
+naming:
+  pattern: "{prefix}_{subject}_{sequence}_v{version}.{ext}"
+  segment_definitions:
+    prefix:
+      type: enum
+      values:
+        CHAR: "角色"
+        SCENE: "场景"
+        OBJ: "物件"
+        CONCEPT: "概念"
+        MAT: "材质"
+        REF_STYLE: "参考-风格"
+        REF_COMP: "参考-构图"
+        REF_LIGHT: "参考-光影"
+        REF_COLOR: "参考-配色"
+        REF_CHAR: "参考-角色"
+        REF_SCENE: "参考-场景"
+      case: upper
+    subject:
+      type: string
+      constraints:
+        max_chars: 20
+        charset: "a-zA-Z0-9_-"
+        recommendation: "人名/地名/物品名，建议使用拼音或英文"
+      examples:
+        - "qixia"
+        - "zhulin_tingyuan"
+        - "yupei"
+    sequence:
+      type: integer
+      format: "%03d"
+      range: [1, 999]
+      rule: "同类前缀下递增，不可重用"
+    version:
+      type: integer
+      format: "v%d"
+      range: [1, 99]
+      rule: "同 sequence 内递增，表示同 Prompt 的不同 Seed 或微调迭代"
+    ext:
+      type: enum
+      values: [png, jpg, webp, yml]
+  examples:
+    - "CHAR_qixia_001_v1.png"
+    - "CHAR_qixia_001_v1.yml"
+    - "SCENE_zhulin_001_v2.png"
+    - "REF_STYLE_xinhaicheng_001_v1.yml"
+
+  # --- 序列号与版本号推进逻辑 ---
+  iteration_logic:
+    rules:
+      - condition: "新创意 / 新 Prompt 语义变化"
+        action:
+          sequence: "+1"
+          version: "v1"
+      - condition: "模型切换（SDXL → Flux）"
+        action:
+          sequence: "+1"
+          version: "v1"
+      - condition: "换 Seed / 改 steps / 改 CFG / 改采样器"
+        action:
+          sequence: "不变"
+          version: "+1"
+      - condition: "Post-processing 变更（超分倍率、修脸开关）"
+        action:
+          sequence: "不变"
+          version: "+1"
+
+# ============================================================
+# 四、存储路径生成
+# ============================================================
+path_generation:
+  algorithm: "根据 asset 的 category 和 sub_category 字段自动计算"
+  rules:
+
+    - category: CHAR
+      directory: "{root}/characters/"
+      subdirectory: null
+
+    - category: SCENE
+      directory: "{root}/scenes/"
+      subdirectory: null
+
+    - category: OBJ
+      directory: "{root}/objects/"
+      subdirectory: null
+
+    - category: CONCEPT
+      directory: "{root}/concepts/"
+      subdirectory: null
+
+    - category: MAT
+      directory: "{root}/materials/"
+      subdirectory: null
+
+    - category: REF
+      directory: "{root}/references/"
+      subdirectory_map:
+        STYLE: "style/"
+        COMP: "composition/"
+        LIGHT: "lighting/"
+        COLOR: "color/"
+        CHAR: "character/"
+        SCENE: "scene/"
+
+  full_path_formula: "{directory}{subdirectory}{filename}"
+  example:
+    input:
+      category: CHAR
+      subject: qixia
+      sequence: 1
+      version: 1
+      ext: png
+    output: "{project_root}/ai_assets/characters/CHAR_qixia_001_v1.png"
+
+# ============================================================
+# 五、分类判定规则（决策树）
+# ============================================================
+classification:
+  algorithm: decision_tree
+  tree:
+    - question: "图中是否有明确可辨识的人物主体？"
+      yes: "→ CHAR"
+      no: "→ next"
+
+    - question: "图中主体是否为环境/空间/地点？"
+      yes: "→ SCENE"
+      no: "→ next"
+
+    - question: "图中主体是否为单一可分离的物件/道具？"
+      yes: "→ OBJ"
+      no: "→ next"
+
+    - question: "图中主体是否为材质纹理/表面质感？"
+      yes: "→ MAT"
+      no: "→ next"
+
+    - question: "是否为非 AI 生成的外部参考素材？"
+      yes: "→ REF，进一步判定子类"
+      no: "→ CONCEPT"
+
+  tiebreaker: "多元素图片以视觉面积 >50% 的主体定类；无法判定归 CONCEPT"
+
+  ref_sub_classification:
+    algorithm: first_match
+    rules:
+      - condition: "参考对象为某艺术家/画风/时期的视觉风格"
+        sub_category: STYLE
+      - condition: "参考对象为某图的构图骨架/取景方式"
+        sub_category: COMP
+      - condition: "参考对象为某图的光源位置/阴影质感"
+        sub_category: LIGHT
+      - condition: "参考对象为某图的色彩方案/色调"
+        sub_category: COLOR
+      - condition: "参考对象为某角色的外貌特征"
+        sub_category: CHAR
+      - condition: "参考对象为某场景的氛围/建筑/天气"
+        sub_category: SCENE
+      - condition: "无法明确归类"
+        sub_category: STYLE
+
+# ============================================================
+# 六、YAML 元数据字段定义（.yml 文件 Schema）
+# ============================================================
+metadata_schema:
+
+  # --- 资产标识 ---
+  asset:
+    required: true
+    fields:
+      id:
+        type: string
+        required: true
+        pattern: "^[A-Z_]+_.+_\\d{3}$"
+        description: "与文件名（不含扩展名）一致"
+        example: "CHAR_qixia_001"
+      category:
+        type: enum
+        required: true
+        values: [CHAR, SCENE, OBJ, CONCEPT, MAT, REF]
+      sub_tags:
+        type: "array<string>"
+        required: false
+        enum_values:
+          CHAR: [单人, 双人, 群像, 特写, 半身, 全身, 多角度, 表情集, 服装展示, 动态pose]
+          SCENE: [室外, 室内, 自然, 城市, 日景, 夜景, 黄昏, 雨, 雪, 雾, 水下, 太空]
+          OBJ: [手持, 穿戴, 独立, 破旧, 崭新, 发光, 漂浮]
+          CONCEPT: [情绪板, 构图探索, 草图, 氛围测试, 未定稿]
+          MAT: [布料, 金属, 石材, 木质, 皮肤, 液体, 晶体, 发光]
+          REF: [风格参考, 构图参考, 光影参考, 配色参考, 角色参考, 场景参考]
+      date:
+        type: string
+        required: true
+        format: "YYYY-MM-DD"
+      model:
+        type: string
+        required: true
+        examples: ["SDXL 1.0", "Midjourney v6", "Kling 1.5", "Flux.1"]
+      rating:
+        type: integer
+        required: true
+        range: [1, 5]
+        description: "主观质量评分，AI 优先选用 rating ≥ 4 的资产作为参考"
+
+  # --- 风格 ---
+  style:
+    required: true
+    fields:
+      primary:
+        type: enum
+        required: true
+        values: [写实摄影, 日系动漫, 韩系半写实, 二次元CG, 厚涂插画, 赛博朋克, 水墨国风, 浮世绘版画, 黏土定格, 低多边形, 90年代OVA, 复古胶片, 亚文化Y2K, Cosplay场照, 单色版画, 玻璃彩绘]
+      secondary:
+        type: "array<string>"
+        required: false
+      rendering:
+        type: string
+        required: true
+        description: "英文渲染描述，直接追加到 Prompt 末尾"
+        example: "realistic photograph, 85mm lens, f/1.4"
+      decade:
+        type: string
+        required: false
+        description: "年代锚定，如 2020s / 1990s / 1800s"
+      region:
+        type: string
+        required: false
+        description: "地域锚定，如 东亚 / 欧洲 / 中东"
+
+  # --- 构图 ---
+  composition:
+    required: true
+    fields:
+      shot:
+        type: enum
+        required: true
+        values: [特写, 近景, 中景, 全景, 远景, 极远]
+      angle:
+        type: enum
+        required: true
+        values: [仰视, 平视, 俯视, 鸟瞰, 虫瞻, 荷兰角]
+      framing:
+        type: string
+        required: false
+        description: "自由文本，如 center framing / off-center left"
+        example: "中心构图"
+      focus:
+        type: string
+        required: false
+        description: "对焦描述"
+        example: "浅景深, 主体突出"
+      rule:
+        type: enum
+        required: false
+        values: [三分法, 中心构图, 对角线, 引导线, 框架构图, 对称, 负空间, 黄金螺旋]
+
+  # --- 角色（CHAR 类必填） ---
+  character:
+    required_when: "category == CHAR"
+    fields:
+      name:
+        type: string
+        required: true
+      gender:
+        type: enum
+        required: true
+        values: [男, 女, 无性别]
+      age_group:
+        type: enum
+        required: true
+        values: [儿童, 少年, 少女, 青年, 中年, 老年]
+      expression:
+        type: enum
+        required: true
+        values: [平静, 微笑, 大笑, 悲伤, 愤怒, 惊讶, 冷漠, 妩媚, 严肃, 天真, 魅惑, 空洞, 坚毅, 慵懒]
+      pose:
+        type: enum
+        required: true
+        values: [静态站立, 动态行走, 奔跑, 跳跃, 坐姿, 躺姿, 跪姿, 战斗姿态, 舞蹈, 回眸, 背影]
+      outfit:
+        type: string
+        required: false
+        description: "衣着描述，自然语言"
+      hair:
+        type: string
+        required: false
+      body_type:
+        type: string
+        required: false
+
+  # --- 场景（SCENE 类必填） ---
+  scene:
+    required_when: "category == SCENE"
+    fields:
+      type:
+        type: string
+        required: true
+        description: "场景名，如 竹林庭院 / 赛博街道"
+      time:
+        type: enum
+        required: true
+        values: [清晨, 上午, 正午, 下午, 黄昏, 夜晚, 午夜, 蓝调时刻]
+      season:
+        type: enum
+        required: false
+        values: [春, 夏, 秋, 冬]
+      weather:
+        type: enum
+        required: false
+        values: [晴, 多云, 阴, 小雨, 大雨, 雪, 雾, 沙尘, 雷暴]
+      indoor:
+        type: boolean
+        required: true
+      props:
+        type: "array<string>"
+        required: false
+
+  # --- 画质 ---
+  quality:
+    required: true
+    fields:
+      resolution:
+        type: enum
+        required: true
+        values: [512p, 1K, 2K, 4K, 8K]
+      sharpness:
+        type: enum
+        required: true
+        values: [柔焦, 正常, 锐利, 超锐]
+      noise:
+        type: enum
+        required: false
+        values: [无, 轻微, 明显, 风格化噪点]
+      artifacts:
+        type: string
+        required: false
+        description: "可见瑕疵描述，无则填 无"
+      post_process:
+        type: "array<string>"
+        required: false
+        enum_values: [无, 超分x2, 超分x4, 修脸, 去噪, 调色]
+      raw_output:
+        type: boolean
+        required: true
+        description: "是否为模型原始输出（未经后处理）"
+
+  # --- 配色 ---
+  color:
+    required: true
+    fields:
+      palette:
+        type: "array<string>"
+        required: true
+        description: "2-5 个颜色名称"
+        example: [暖琥珀, 墨绿, 冷白]
+      dominant:
+        type: string
+        required: true
+        description: "主色调"
+      temperature:
+        type: integer
+        required: false
+        unit: K
+        description: "色温，范围 1000-40000"
+        range: [1000, 40000]
+      saturation:
+        type: enum
+        required: true
+        values: [极低, 低, 中, 高, 极高]
+      contrast:
+        type: enum
+        required: true
+        values: [极低, 低, 中, 高, 极高]
+      scheme:
+        type: enum
+        required: true
+        values: [互补色, 类似色, 三角色, 单色, 分裂互补, 无彩色]
+      hex_primary:
+        type: string
+        required: false
+        pattern: "^#[0-9A-Fa-f]{6}$"
+        example: "#D4A76A"
+
+  # --- 光影 ---
+  lighting:
+    required: true
+    fields:
+      type:
+        type: enum
+        required: true
+        values: [正面光, 侧光, 背光, 顶光, 底光, 逆光, 漫反射, 三点布光, 自然光, 霓虹光, 烛光]
+      source:
+        type: string
+        required: false
+        description: "光源描述，如 自然光,日落 / 霓虹灯管 / 烛火"
+      direction:
+        type: enum
+        required: false
+        values: [正上方, 左上方, 右上方, 正左, 正右, 左下方, 右下方, 正下方, 正前方, 正后方]
+      intensity:
+        type: enum
+        required: true
+        values: [极柔, 柔和, 正常, 强烈, 刺眼]
+      shadows:
+        type: string
+        required: false
+        example: "长阴影, 柔和"
+      highlights:
+        type: string
+        required: false
+        example: "发丝边缘光"
+      mood:
+        type: string
+        required: false
+        description: "光线营造的氛围感，自然语言"
+
+  # --- 镜头 ---
+  lens:
+    required: true
+    fields:
+      focal_length:
+        type: enum
+        required: false
+        values: [14mm, 24mm, 35mm, 50mm, 85mm, 135mm, 200mm, 超广角, 鱼眼, 微距]
+      aperture:
+        type: enum
+        required: false
+        values: ["f/1.2", "f/1.4", "f/2.0", "f/2.8", "f/4.0", "f/5.6", "f/8.0", "f/11", "f/16"]
+      dof:
+        type: enum
+        required: false
+        values: [极浅, 浅景深, 中景深, 深景深, 全景深]
+      bokeh:
+        type: string
+        required: false
+        example: "奶油散景"
+      flare:
+        type: string
+        required: false
+        description: "镜头光晕描述，无则填 无"
+      filter:
+        type: string
+        required: false
+        example: "柔光镜"
+
+  # --- 关键词 ---
+  keywords:
+    required: true
+    fields:
+      positive:
+        type: "array<string>"
+        required: true
+        description: "可直接拼入正向 Prompt 的英文 Token"
+      negative:
+        type: "array<string>"
+        required: true
+        description: "可直接拼入负向 Prompt 的英文 Token"
+      weight:
+        type: float
+        required: false
+        range: [0.1, 3.0]
+        default: 1.0
+        description: "正向关键词权重倍率"
+
+  # --- 版本历史 ---
+  version_history:
+    type: array
+    required: true
+    item_schema:
+      version:
+        type: string
+        required: true
+        format: "v{n}"
+      date:
+        type: string
+        required: true
+        format: "YYYY-MM-DD"
+      change:
+        type: enum
+        required: true
+        values: [initial, seed_only, params_tweaked, prompt_modified, model_changed]
+      seed:
+        type: integer
+        required: true
+      diff:
+        type: string
+        required: true
+        description: "自然语言描述本次变更"
+
+  # --- 生成参数 ---
+  params:
+    required: true
+    fields:
+      seed:
+        type: integer
+        required: true
+      steps:
+        type: integer
+        required: true
+      cfg:
+        type: float
+        required: true
+      size:
+        type: "[int, int]"
+        required: true
+        format: "[width, height]"
+      sampler:
+        type: string
+        required: true
+      denoising:
+        type: float
+        required: false
+      clip_skip:
+        type: integer
+        required: false
+      hires_fix:
+        type: boolean
+        required: false
+      hires_upscaler:
+        type: string
+        required: false
+      hires_steps:
+        type: integer
+        required: false
+      hires_denoising:
+        type: float
+        required: false
+
+  # --- Prompt 原文 ---
+  prompt:
+    required: true
+    fields:
+      positive:
+        type: string
+        required: true
+        description: "正向 Prompt 全文，一字不改"
+      negative:
+        type: string
+        required: true
+        description: "负向 Prompt 全文"
+    constraint: "粘贴原文，不修改、不缩写、不评价"
+
+  # --- 用途 ---
+  usage:
+    type: string
+    required: true
+    max_chars: 100
+    description: "一句话，说明这张图的用途或意图"
+    constraint: "只写意图，不写主观评价（如「很好看」「这一版更好」）"
+
+# ============================================================
+# 七、关联关系模型
+# ============================================================
+relationships:
+  types:
+
+    image_to_prompt:
+      cardinality: "1:1"
+      binding: "同名不同扩展名"
+      constraint: "一方存在则另一方必须存在"
+
+    reference_to_target:
+      cardinality: "N:M"
+      description: "一张参考图可被多张主资产引用，一张主资产可引用多张参考图"
+      implementation: "在 .yml 中增加 references 数组字段，存储被引用资产的 id"
+      field_schema:
+        references:
+          type: "array<string>"
+          required: false
+          item_pattern: "^REF_[A-Z]+_.+_\\d{3}$"
+          example: ["REF_STYLE_xinhaicheng_001", "REF_LIGHT_lunbolang_001"]
+          description: "引用的参考图资产 ID 列表"
+
+    character_to_outfit:
+      cardinality: "1:N"
+      description: "一个角色可有多套穿搭记录"
+      implementation: "通过 character.name 关联；不同穿搭为不同 sequence"
+
+    version_chain:
+      cardinality: "1:N"
+      description: "同一 sequence 下 version 递增形成链"
+      implementation: "version_history 数组，最后一条为当前版本"
+
+# ============================================================
+# 八、关键词库 Schema
+# ============================================================
+keyword_library:
+  path: "{root}/_system/keyword_library.yml"
+  version_independent: true
+  update_rule: "只追加不删除，修改带修订记录"
+  structure:
+    quality:
+      basic: [masterpiece, best quality, ultra detailed, high resolution]
+      enhancement: ["8k wallpaper", absurdres, hires, "official art"]
+      clean: [sharp focus, no watermark, no signature, clean background]
+      photograph: [photorealistic, raw photo, hyperrealistic, professional photograph]
+      detail: [intricate details, texture rich, skin pores, fabric weave visible]
+
+    lighting:
+      natural: [golden hour, blue hour, soft morning light, harsh midday sun, overcast diffused light, twilight, moonlight]
+      directional: [backlight, rim light, side lighting, top lighting, bottom lighting, front lighting]
+      effect: [volumetric lighting, god rays, crepuscular rays, lens flare, caustics, bioluminescence, neon glow]
+      quality: [soft shadows, hard shadows, long shadows, chiaroscuro, high key lighting, low key lighting, ambient occlusion]
+
+    composition:
+      rule: [rule of thirds, golden ratio, central composition, symmetrical composition, asymmetrical balance, diagonal composition]
+      guide: [leading lines, natural framing, foreground elements, depth layering, negative space]
+      angle: [eye level, low angle hero shot, high angle vulnerable shot, bird's eye view, worm's eye view, dutch angle, over the shoulder, POV shot]
+
+    lens:
+      focal: [wide angle 24mm, standard 50mm, portrait 85mm, telephoto 200mm, macro lens, fisheye lens]
+      dof: [shallow depth of field, deep focus, tilt shift, bokeh, creamy background blur]
+      cinema: [anamorphic aspect ratio, cinema lighting, film grain, vignette, chromatic aberration subtle]
+
+    style:
+      realistic: [realistic photograph, candid shot, editorial photography, documentary style]
+      anime: [anime style, makoto shinkai inspired, ghibli inspired, 90s anime cel shading]
+      korean: [manhwa style, korean webtoon art, semi realistic korean illustration]
+      artistic: [oil painting texture, watercolor wash, ink wash painting, woodblock print style, stained glass window, low poly 3D render, claymation style]
+
+    color:
+      warm: [warm amber tones, golden hour palette, sunset orange and pink, autumnal colors]
+      cool: [cool blue tones, icy cyan palette, moonlight blue, winter white and silver]
+      combo: [complementary orange and teal, monochromatic sepia, pastel dream colors, neon cyberpunk palette, emerald and gold luxury]
+      mono: [black and white, monochrome, grayscale with single color accent, high contrast noir]
+
+    character:
+      appearance: [delicate features, sharp jawline, soft rounded face, porcelain skin, dewy skin texture]
+      expression: [gentle smile, intense gaze, serene expression, playful wink, mysterious half smile]
+      posture: [confident stance, graceful movement, elegant pose, dynamic action pose, relaxed casual pose]
+
+    scene:
+      nature: [lush bamboo forest, misty mountain peak, cherry blossom garden, tranquil lotus pond, autumn maple path]
+      urban: [neon lit street, rainy city alley, rooftop skyline, traditional market, cyberpunk megacity]
+      interior: [cozy reading nook, minimalist studio, vintage tea room, futuristic laboratory, grand cathedral interior]
+
+    atmosphere:
+      weather: [clear sunny day, gentle rain drizzle, heavy snowfall, dense fog mist, dramatic thunderstorm]
+      time: [sunrise golden glow, midday bright, sunset warm hues, twilight purple sky, midnight deep blue]
+      mood: [ethereal dreamy atmosphere, melancholic mood, intense dramatic, peaceful serene, mysterious dark ambiance]
+
+    post_process:
+      light: [bloom effect, light leak, sun flare, prism refraction]
+      texture: [film grain texture, vintage paper texture, watercolor paper grain, canvas texture]
+      effect: [motion blur, dust particles floating, sparkle glitter, smoke and fog, energy aura glow]
+
+# ============================================================
+# 九、索引文件 Schema
+# ============================================================
+index:
+  path: "{root}/_system/index.json"
+  format: JSON
+  update_trigger: "每次资产增删或版本更新"
+  schema:
+    type: array
+    item:
+      id: { type: string, required: true }
+      category: { type: string, required: true, enum: [CHAR, SCENE, OBJ, CONCEPT, MAT, REF] }
+      sub_category: { type: string, required: false }
+      sub_tags: { type: "array<string>", required: false }
+      style_primary: { type: string, required: true }
+      composition_shot: { type: string, required: true }
+      lighting_type: { type: string, required: true }
+      color_dominant: { type: string, required: true }
+      rating: { type: integer, required: true }
+      date: { type: string, required: true, format: "YYYY-MM-DD" }
+      usage: { type: string, required: true }
+      path_relative: { type: string, required: true, description: "相对于 root 的路径" }
+  example_item:
+    id: "CHAR_qixia_001"
+    category: "CHAR"
+    sub_category: null
+    sub_tags: ["单人", "半身"]
+    style_primary: "写实摄影"
+    composition_shot: "中景"
+    lighting_type: "背光"
+    color_dominant: "暖琥珀"
+    rating: 4
+    date: "2026-05-09"
+    usage: "定妆照"
+    path_relative: "characters/CHAR_qixia_001_v1"
+
+# ============================================================
+# 十、AI Agent 操作流程（伪代码）
+# ============================================================
+agent_operations:
+
+  store_new_asset:
+    description: "AI 生成新图片后执行"
+    steps:
+      - "1. 根据分类决策树判定 category"
+      - "2. 若 category == REF，判定 sub_category"
+      - "3. 扫描 INDEX 获取该 category 下最大 sequence，+1 作为新 sequence"
+      - "4. 按 path_generation 规则计算目标路径"
+      - "5. 创建 .yml 文件，填入全部 required 字段"
+      - "6. version_history 新增一条 change=initial 记录"
+      - "7. 同时写入 .png 和 .yml 到目标路径"
+      - "8. INDEX.json 追加一条记录"
+
+  iterate_asset:
+    description: "修改已有资产（换 Seed / 改 Prompt）"
+    steps:
+      - "1. 读取已有 .yml，获取当前 sequence 和 version"
+      - "2. 按 iteration_logic 判定: 改 Prompt → sequence+1; 换 Seed → version+1"
+      - "3. 复制 .yml → 修改对应字段（seed/params/prompt）"
+      - "4. version_history 追加新条目"
+      - "5. 生成新 .png 并写入新路径"
+      - "6. INDEX.json 追加新记录"
+
+  search_assets:
+    description: "根据维度条件检索资产"
+    filters:
+      - field: "category"
+        operator: "eq"
+      - field: "style_primary"
+        operator: "eq"
+      - field: "lighting_type"
+        operator: "eq"
+      - field: "composition_shot"
+        operator: "eq"
+      - field: "rating"
+        operator: "gte"
+    flow:
+      - "1. 读取 _system/index.json"
+      - "2. 应用 filters 过滤数组"
+      - "3. 按 rating DESC 排序"
+      - "4. 对命中记录，读取对应 .yml → 提取 keywords.positive + style.rendering"
+      - "5. 拼接令牌生成新 Prompt"
+
+# ============================================================
+# 十一、约束与红线（AI Agent 必须遵守）
+# ============================================================
+constraints:
+
+  - id: "PAIRED_FILES"
+    rule: ".png 与 .yml 必须同时存在或同时删除"
+    violation: "单方存在 → 资产损坏，系统无法检索"
+
+  - id: "FILENAME_IDENTITY"
+    rule: "asset.id 字段必须与文件名（去掉扩展名）完全一致"
+    violation: "不一致 → 索引断裂，按 id 无法定位文件"
+
+  - id: "PROMPT_VERBATIM"
+    rule: "prompt.positive 和 prompt.negative 存储完整原文，不做任何修改"
+    violation: "修改 → 无法复现原图"
+
+  - id: "NO_SUBJECTIVE"
+    rule: "usage 字段只写意图，不写主观评价"
+    violation: "AI 后续无法准确理解图片用途"
+
+  - id: "SEQUENCE_NO_REUSE"
+    rule: "同一 category 下 sequence 号不可重用"
+    violation: "重用 → 文件覆盖风险"
+
+  - id: "KEYWORD_APPEND_ONLY"
+    rule: "关键词库只追加不删除已有条目"
+    violation: "删除 → 引用该关键词的历史 Prompt 复现不完整"
+
+  - id: "MISSING_REQUIRED"
+    rule: "category 对应的 required_when 字段不得为空"
+    violation: "CHAR 缺 character.name → 检索无法命中角色维度"
+
+  - id: "INDEX_SYNC"
+    rule: "每次 .yml 写入或更新后，INDEX.json 必须在同一事务内同步"
+    violation: "不同步 → 检索漏项或多出僵尸条目"
